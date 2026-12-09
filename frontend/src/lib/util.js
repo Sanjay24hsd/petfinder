@@ -2,6 +2,15 @@ import { supabase } from './supabase';
 
 export const BENGALURU = [12.9716, 77.5946];
 export const SPECIES = ['Dog', 'Cat', 'Bird', 'Cow', 'Goat', 'Horse', 'Rabbit', 'Sheep', 'Pig', 'Other'];
+export const PET_ANGLES = [
+  { key: 'front_view', label: 'Front view' },
+  { key: 'left_side', label: 'Left-side view' },
+  { key: 'right_side', label: 'Right-side view' },
+  { key: 'back_view', label: 'Back view' },
+  { key: 'full_body', label: 'Full-body view' },
+  { key: 'face_closeup', label: 'Face close-up' },
+  { key: 'distinctive_markings', label: 'Distinctive markings' },
+];
 
 // Mirrors species_code() in schema.sql. Used for the license legend in the UI.
 export const SPECIES_CODES = { Dog: 'D', Cat: 'C', Bird: 'B', Cow: 'O', Goat: 'G', Horse: 'H', Rabbit: 'R', Sheep: 'S', Pig: 'P', Other: 'X' };

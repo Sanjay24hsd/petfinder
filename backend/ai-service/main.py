@@ -9,13 +9,15 @@ photos of the same animal are averaged, which makes matching more stable.
 
 IMPORTANT: matching thresholds must be calibrated on real photo pairs before you rely on them (Admin > AI matching).
 """
+import base64
 import io
+import json
 import os
 import time
 
 import httpx
 import torch
-from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, ImageOps
 from transformers import CLIPModel, CLIPProcessor
@@ -27,6 +29,8 @@ MAX_FILES = 5
 MAX_BYTES = 8 * 1024 * 1024
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
 
 # label -> species name used by PetNova
@@ -152,3 +156,160 @@ async def analyze(files: list[UploadFile] = File(...), authorization: str | None
         m = torch.stack(pet_embeddings).mean(dim=0)
         embedding = (m / m.norm()).cpu().tolist()
     return {"model": MODEL_ID, "photos": photos, "embedding": embedding}
+
+
+async def _call_gemini_json(parts: list[dict]) -> dict | None:
+    if not GEMINI_API_KEY:
+        return None
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+    try:
+        async with httpx.AsyncClient(timeout=25) as client:
+            resp = await client.post(
+                url,
+                json={
+                    "contents": [{"role": "user", "parts": parts}],
+                    "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
+                },
+            )
+        if resp.status_code != 200:
+            return {"_error": f"Gemini HTTP {resp.status_code}"}
+        data = resp.json()
+        txt = data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text")
+        return json.loads(txt) if txt else {"_error": "Empty response from Gemini"}
+    except Exception as exc:
+        return {"_error": str(exc)}
+
+
+@app.post("/gemini/generate-missing-post")
+async def gemini_generate_missing_post(
+    payload: str = Form(...),
+    files: list[UploadFile] = File(default=[]),
+    authorization: str | None = Header(default=None),
+):
+    await require_verified_user(authorization)
+    try:
+        pet = json.loads(payload)
+    except Exception:
+        raise HTTPException(400, "Invalid JSON payload")
+
+    # Never rely on private owner PII; only safe public fields are forwarded
+    safe_pet = {
+        k: pet.get(k)
+        for k in ("license_no", "name", "species", "breed", "age", "gender", "color", "marks", "last_seen_location", "city", "last_seen_at", "description", "qr_identify_url")
+    }
+
+    def fallback(reason: str):
+        sp = str(safe_pet.get("species") or "Pet").replace(" ", "")
+        city = str(safe_pet.get("city") or "Community").replace(" ", "")
+        nm = str(safe_pet.get("name") or "Missing Pet")
+        lic = safe_pet.get("license_no") or ""
+        return {
+            "gemini_configured": bool(GEMINI_API_KEY),
+            "ai_provider": "fallback_template",
+            "warning": reason,
+            "title": f"MISSING {sp.upper()}: {nm} ({lic})".strip(),
+            "warning_banner": f"URGENT MISSING PET ALERT – Last seen near {safe_pet.get('last_seen_location')}, {safe_pet.get('city')}. Do not chase; report sighting or scan QR.",
+            "caption": "\n\n".join(filter(None, [
+                f"MISSING PET ALERT: Have you seen {nm}?",
+                f"{nm} is a {' '.join(filter(None, [safe_pet.get('age'), safe_pet.get('color'), safe_pet.get('breed'), safe_pet.get('species')]))} (ID: {lic}).",
+                f"Distinctive markings: {safe_pet.get('marks')}." if safe_pet.get("marks") else None,
+                f"Last seen near {safe_pet.get('last_seen_location')}, {safe_pet.get('city')}.",
+                f"Details: {safe_pet.get('description')}" if safe_pet.get("description") else None,
+                f"If spotted, open the PetNova QR ID link: {safe_pet.get('qr_identify_url')}",
+            ])),
+            "hashtags": f"#MissingPet #PetNova #Find{nm.replace(' ', '')} #Lost{sp} #{city}Pets",
+            "visual_summary": f"{' '.join(filter(None, [safe_pet.get('color'), safe_pet.get('breed'), safe_pet.get('species')]))}.",
+        }
+
+    if not GEMINI_API_KEY:
+        return fallback("GEMINI_API_KEY is not configured in ai-service; generated local template for owner review.")
+
+    parts = [{
+        "text": (
+            "You are an AI assistant for PetNova. Generate a compassionate, Instagram-style missing-pet announcement from the authorized JSON and photos. "
+            "Never include phone numbers, emails, or home street addresses. Return JSON with keys: title, warning_banner, caption, hashtags, visual_summary.\n"
+            f"Pet data: {json.dumps(safe_pet)}"
+        )
+    }]
+    for f in files[:4]:
+        raw = await f.read()
+        if raw:
+            parts.append({"inlineData": {"mimeType": f.content_type or "image/jpeg", "data": base64.b64encode(raw).decode()}})
+
+    res = await _call_gemini_json(parts)
+    if not res or "_error" in res:
+        return fallback(res.get("_error", "Gemini call failed") if res else "Gemini unavailable")
+    return {"gemini_configured": True, "ai_provider": f"gemini:{GEMINI_MODEL}", "warning": None, **res}
+
+
+@app.post("/gemini/analyze-found-pet")
+async def gemini_analyze_found_pet(
+    file: UploadFile = File(...),
+    notes: str = Form(default=""),
+    species_hint: str = Form(default=""),
+    authorization: str | None = Header(default=None),
+):
+    await require_verified_user(authorization)
+    if not GEMINI_API_KEY:
+        return {
+            "gemini_configured": False,
+            "ai_provider": "clip_only",
+            "species": species_hint or "Unknown",
+            "breed_characteristics": "Set GEMINI_API_KEY in ai-service to enable Gemini breed/feature analysis",
+            "fur_color": "",
+            "facial_features": "",
+            "body_characteristics": "",
+            "distinctive_markings": notes,
+            "ear_shape": "",
+            "tail_characteristics": "",
+            "summary": "CLIP visual embedding matching is active. Configure GEMINI_API_KEY for multimodal visual feature descriptions.",
+        }
+    raw = await file.read()
+    parts = [
+        {
+            "text": (
+                f"Analyze this found pet photo. Finder note: {notes}. Hint: {species_hint}. "
+                "Return JSON: species, breed_characteristics, fur_color, facial_features, body_characteristics, distinctive_markings, ear_shape, tail_characteristics, other_visible_features, summary."
+            )
+        },
+        {"inlineData": {"mimeType": file.content_type or "image/jpeg", "data": base64.b64encode(raw).decode()}},
+    ]
+    res = await _call_gemini_json(parts)
+    if not res or "_error" in res:
+        return {"gemini_configured": True, "ai_provider": "error", "error": res.get("_error") if res else "Failed"}
+    return {"gemini_configured": True, "ai_provider": f"gemini:{GEMINI_MODEL}", **res}
+
+
+@app.post("/gemini/compare-pets")
+async def gemini_compare_pets(
+    found_file: UploadFile = File(...),
+    ref_files: list[UploadFile] = File(...),
+    candidate_json: str = Form(default="{}"),
+    authorization: str | None = Header(default=None),
+):
+    await require_verified_user(authorization)
+    if not GEMINI_API_KEY:
+        return {
+            "gemini_configured": False,
+            "match_confidence": None,
+            "matching_features": [],
+            "differing_features": [],
+            "reasoning": "GEMINI_API_KEY not configured; relying on CLIP embedding similarity.",
+            "requires_manual_review": True,
+        }
+    parts = [{
+        "text": (
+            f"Compare Image 1 (found pet) against Images 2+ (registered missing pet: {candidate_json}). "
+            "Never claim confirmed identity. Return JSON: match_confidence (0-100), matching_features (list), differing_features (list), reasoning (string), requires_manual_review (true)."
+        )
+    }]
+    f_raw = await found_file.read()
+    parts.append({"inlineData": {"mimeType": found_file.content_type or "image/jpeg", "data": base64.b64encode(f_raw).decode()}})
+    for rf in ref_files[:3]:
+        r_raw = await rf.read()
+        if r_raw:
+            parts.append({"inlineData": {"mimeType": rf.content_type or "image/jpeg", "data": base64.b64encode(r_raw).decode()}})
+    res = await _call_gemini_json(parts)
+    if not res or "_error" in res:
+        return {"gemini_configured": True, "match_confidence": None, "reasoning": res.get("_error") if res else "Failed", "requires_manual_review": True}
+    return {"gemini_configured": True, "requires_manual_review": True, **res}

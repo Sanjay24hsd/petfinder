@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase';
 import { Spinner, Empty } from '../components/Common';
 import { fmtDate, fmtDay } from '../lib/util';
 
-const TABS = ['Overview', 'Reports', 'Users', 'Rescue orgs', 'Emergencies', 'Stories', 'AI matching'];
+const TABS = ['Overview', 'Reports', 'Users', 'Rescue orgs', 'Emergencies', 'Stories', 'AI matching', 'Moderation & Audits'];
 const COLORS = ['#F97316', '#E8A317', '#3E2723', '#16A34A', '#2563EB'];
 
 export default function Admin() {
@@ -14,7 +14,7 @@ export default function Admin() {
     <div className="mx-auto max-w-6xl px-4 py-12">
       <h1 className="text-4xl font-extrabold">Admin Dashboard</h1>
       <div className="my-6 flex flex-wrap gap-2">{TABS.map((t) => <button key={t} onClick={() => setTab(t)} className={`rounded-full px-4 py-2 text-sm font-bold ${tab === t ? 'bg-nova text-white' : 'bg-white'}`}>{t}</button>)}</div>
-      {{ Overview: <Overview />, Reports: <Reports />, Users: <Users />, 'Rescue orgs': <Orgs />, Emergencies: <Emergencies />, Stories: <Stories />, 'AI matching': <AiMatching /> }[tab]}
+      {{ Overview: <Overview />, Reports: <Reports />, Users: <Users />, 'Rescue orgs': <Orgs />, Emergencies: <Emergencies />, Stories: <Stories />, 'AI matching': <AiMatching />, 'Moderation & Audits': <ModerationAndAudits /> }[tab]}
     </div>
   );
 }
@@ -127,4 +127,66 @@ function AiMatching() {
   const counts = ['High Potential Match', 'Possible Match'].map((c) => ({ category: c.replace(' Match', ''), count: rows.filter((r) => r.category === c).length }));
   return <div className="space-y-6"><Thresholds /><div className="card"><h2 className="mb-3 font-extrabold">Matches generated</h2><ResponsiveContainer width="100%" height={200}><BarChart data={counts}><XAxis dataKey="category" /><YAxis allowDecimals={false} /><Tooltip /><Bar dataKey="count" fill="#E8A317" radius={[8, 8, 0, 0]} /></BarChart></ResponsiveContainer></div>
     <div className="card overflow-x-auto !p-2"><table className="w-full text-left text-sm"><thead><tr className="text-cocoa-soft"><th className="p-3">Lost</th><th>Found</th><th>Similarity</th><th>Category</th><th>When</th></tr></thead><tbody>{rows.map((m) => <tr key={m.id} className="border-t border-cocoa/10"><td className="p-3">{m.lost?.report_code}</td><td>{m.found?.report_code}</td><td>{Math.round(m.similarity * 100)}%</td><td>{m.category}</td><td>{fmtDate(m.created_at)}</td></tr>)}</tbody></table></div></div>;
+}
+
+function ModerationAndAudits() {
+  const [abuse, reloadAbuse] = useQuery(() => supabase.from('post_abuse_reports').select('*').order('created_at', { ascending: false }).limit(50));
+  const [recoveries] = useQuery(() => supabase.from('recovery_records').select('*').order('reunited_at', { ascending: false }).limit(50));
+  const [audits] = useQuery(() => supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50));
+
+  const updateAbuse = async (id, status, postId = null) => {
+    await supabase.from('post_abuse_reports').update({ status }).eq('id', id);
+    if (status === 'reviewed' && postId) {
+      await supabase.from('missing_pet_posts').update({ status: 'flagged' }).eq('id', postId);
+    }
+    reloadAbuse();
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="card space-y-3">
+        <h2 className="text-xl font-extrabold">Community Feed Abuse Reports</h2>
+        {!abuse ? <Spinner /> : abuse.length === 0 ? <p className="text-sm text-cocoa-soft">No abuse reports queued.</p> : (
+          <div className="space-y-2">
+            {abuse.map((a) => (
+              <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-cream p-3 text-sm">
+                <div>
+                  <span className="badge bg-sand">{a.status}</span>{' '}
+                  <b>{a.reason}</b> · <span className="text-xs text-cocoa-soft">{fmtDate(a.created_at)}</span>
+                </div>
+                <div className="flex gap-2 text-xs font-bold">
+                  <button className="text-red-600" onClick={() => updateAbuse(a.id, 'reviewed', a.post_id)}>Flag Post</button>
+                  <button className="text-cocoa-soft" onClick={() => updateAbuse(a.id, 'dismissed')}>Dismiss</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="card space-y-3">
+        <h2 className="text-xl font-extrabold">Confirmed Recoveries ({recoveries?.length || 0})</h2>
+        {!recoveries ? <Spinner /> : recoveries.length === 0 ? <p className="text-sm text-cocoa-soft">No recovery records yet.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead><tr className="text-cocoa-soft"><th className="p-2">Method</th><th>Notes</th><th>Reunited At</th></tr></thead>
+              <tbody>{recoveries.map((r) => <tr key={r.id} className="border-t border-cocoa/10"><td className="p-2 font-bold">{r.recovery_method}</td><td>{r.notes}</td><td>{fmtDate(r.reunited_at)}</td></tr>)}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="card space-y-3">
+        <h2 className="text-xl font-extrabold">Security Audit Logs</h2>
+        {!audits ? <Spinner /> : audits.length === 0 ? <p className="text-sm text-cocoa-soft">No audit logs recorded yet.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead><tr className="text-cocoa-soft"><th className="p-2">Time</th><th>Action</th><th>Resource</th></tr></thead>
+              <tbody>{audits.map((l) => <tr key={l.id} className="border-t border-cocoa/10"><td className="p-2">{fmtDate(l.created_at)}</td><td className="font-bold">{l.action}</td><td>{l.resource_type}</td></tr>)}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }

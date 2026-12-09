@@ -1,0 +1,61 @@
+/* Scoped PetNova Migration Styles for PetFinder (Instagram feed, QR scanner reticle, AI progress bar) */
+
+.pn-feed-grid {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.pn-insta-card {
+  background: #ffffff;
+  border-radius: 1.75rem;
+  box-shadow: 0 8px 30px rgba(62, 39, 35, 0.08);
+  overflow: hidden;
+  border: 1px solid rgba(62, 39, 35, 0.08);
+}
+
+.pn-carousel-frame {
+  position: relative;
+  background: #f6e9d2;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+}
+
+.pn-carousel-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  background: rgba(62, 39, 35, 0.72);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  transition: background 0.15s ease;
+}
+
+.pn-carousel-btn:hover {
+  background: #f97316;
+}
+
+.pn-scan-reticle {
+  position: relative;
+  border-radius: 1.5rem;
+  overflow: hidden;
+  border: 3px dashed rgba(249, 115, 22, 0.6);
+  background: #1a120f;
+}
+
+.pn-ai-progress-bar {
+  height: 0.6rem;
+  border-radius: 9999px;
+  background: rgba(62, 39, 35, 0.12);
+  overflow: hidden;
+}
+
+.pn-ai-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #f97316, #e8a317);
+  transition: width 0.35s ease;
+}

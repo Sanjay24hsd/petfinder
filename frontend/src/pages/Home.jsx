@@ -40,8 +40,9 @@ export default function Home() {
             <p className="mt-5 max-w-xl text-lg text-cocoa-soft">One platform to find missing pets, report found animals and reunite families through technology and community support.</p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link to="/report/lost" className="btn-primary">Report Lost Pet</Link>
-              <Link to="/report/found" className="btn-ghost">Report Found Pet</Link>
-              <Link to="/pets" className="btn-ghost"><Search className="h-4 w-4" />Find a Pet</Link>
+              <Link to="/found-pet" className="btn-ghost">Report Found Pet</Link>
+              <Link to="/feed" className="btn-ghost"><Search className="h-4 w-4" />Community Feed</Link>
+              <Link to="/scan" className="btn-ghost"><QrCode className="h-4 w-4" />Scan QR / ID</Link>
             </div>
           </div>
           <div className="relative hidden md:block">

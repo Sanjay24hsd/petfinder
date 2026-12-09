@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import './index.css';
+import './styles/petnova-upgrade.css';
 import { AuthProvider } from './lib/auth';
 import { NotificationsProvider } from './lib/notifications';
 import { ToastProvider } from './components/Toast';
@@ -24,6 +25,8 @@ import QrPublic from './pages/QrPublic';
 import Dashboard from './pages/Dashboard';
 import Admin from './pages/Admin';
 import Welcome from './pages/Welcome';
+import CommunityFeed from './pages/CommunityFeed';
+import FoundPetReport from './pages/FoundPetReport';
 
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 
@@ -50,7 +53,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                 <Route path="/emergency" element={<Emergency />} />
                 <Route path="/stories" element={<Stories />} />
                 <Route path="/care" element={<Care />} />
+                <Route path="/feed" element={<CommunityFeed />} />
+                <Route path="/scan" element={<FoundPetReport defaultTab="qr" />} />
+                <Route path="/found-pet" element={<FoundPetReport defaultTab="found_form" />} />
                 <Route path="/q/:code" element={<QrPublic />} />
+                <Route path="/pet/identify/:token" element={<QrPublic />} />
                 <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
                 <Route path="/admin" element={<Protected admin><Admin /></Protected>} />
                 <Route path="*" element={<div className="py-24 text-center text-2xl">Page not found 🐾</div>} />

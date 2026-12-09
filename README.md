@@ -95,3 +95,7 @@ AI results are **suggestions, not confirmed identities**. Thresholds are stored 
 * The Python service uses CLIP ViT-B/32. A larger model is more accurate but needs a different vector size in the schema.
 * Reports are published immediately and moderated afterwards by admins.
 * Distance filtering in search runs in the browser over the latest 500 reports of each type.
+
+## Migrated Features (Migration 002)
+1. **Database Upgrade (Non-Destructive)**: Run `backend/supabase/migrations/002_migrate_petnova_features.sql` in the Supabase SQL Editor to enable multi-angle `pet_photos`, per-pet & per-user privacy tables, QR rotation (`rotate_qr_code`), confirmation-gated `missing_pet_reports`, Instagram-style `missing_pet_posts` community feed, `found_pet_reports`, `verify_ai_match`, and `recovery_records`.
+2. **Optional Gemini AI**: Set `GEMINI_API_KEY` (and optional `GEMINI_MODEL=gemini-2.5-flash`) in `backend/ai-service/` and `VITE_AI_URL` in `frontend/.env` to enable multimodal missing-pet post generation and found-pet feature comparison. Without `GEMINI_API_KEY`, CLIP verification/embeddings and local draft templates still operate transparently.

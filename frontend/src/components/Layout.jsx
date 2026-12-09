@@ -6,8 +6,8 @@ import { useNotifications } from '../lib/notifications';
 import { configured } from '../lib/supabase';
 
 const links = [
-  ['/pets', 'Find a Pet'], ['/report/lost', 'Report Lost'], ['/report/found', 'Report Found'],
-  ['/match', 'AI Match'], ['/rescue', 'Rescue Network'], ['/stories', 'Success Stories'], ['/care', 'Pet Care'],
+  ['/feed', 'Community Feed'], ['/pets', 'Find a Pet'], ['/scan', 'Scan / Found'],
+  ['/report/lost', 'Report Lost'], ['/match', 'AI Match'], ['/rescue', 'Rescue Network'], ['/stories', 'Success Stories'],
 ];
 
 export function Navbar() {

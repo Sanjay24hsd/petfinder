@@ -22,6 +22,7 @@ Any container host works (Render, Railway, Fly.io, Google Cloud Run, a small VPS
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | If both are set, only signed-in users with a verified e-mail may call `/analyze` |
 | `PET_THRESHOLD` | Pet probability needed to accept a photo (default `0.60`) |
 | `CLIP_MODEL` | Default `openai/clip-vit-base-patch32`. Any 512-d CLIP model (e.g. `openai/clip-vit-base-patch16`) works without schema changes |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Optional Google Gemini key (default model `gemini-2.5-flash`) for multimodal missing-pet post generation & found-pet feature comparison |
 
 ## Without this service
 If `VITE_AI_URL` is empty, the web app runs the same CLIP model in the visitor's browser (about 90 MB, cached after the first use).

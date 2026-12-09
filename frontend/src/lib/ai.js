@@ -99,3 +99,100 @@ export function assertPets(result, selectedSpecies) {
   }
   return detected;
 }
+
+/** Generate a single 512-d CLIP image embedding (for multi-angle reference photo indexing). */
+export async function embedSingleImage(file) {
+  const res = await analyzePhotos([file]);
+  return res?.embedding || null;
+}
+
+/** Generates a privacy-safe missing-pet social post via backend/ai-service Gemini endpoint, or transparent local draft if AI_URL / GEMINI_API_KEY is unset. */
+export async function generateMissingPostAI({ pet, missingReport, qrIdentifyUrl, files = [] }) {
+  const safePet = {
+    license_no: pet.license_no || '',
+    name: pet.name,
+    species: pet.species,
+    breed: pet.breed || 'Mixed / Unknown',
+    age: pet.age || 'Unknown',
+    gender: pet.gender || 'Unknown',
+    color: pet.color || 'Unknown',
+    marks: pet.marks || 'None specified',
+    last_seen_location: missingReport.last_seen_location,
+    city: missingReport.city,
+    last_seen_at: missingReport.last_seen_at,
+    description: missingReport.description || '',
+    qr_identify_url: qrIdentifyUrl,
+  };
+
+  if (AI_URL) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const fd = new FormData();
+      fd.append('payload', JSON.stringify(safePet));
+      files.slice(0, 4).forEach((f) => fd.append('files', f, f.name));
+      const res = await fetch(`${AI_URL}/gemini/generate-missing-post`, {
+        method: 'POST',
+        body: fd,
+        headers: data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {},
+      });
+      if (res.ok) return await res.json();
+    } catch {
+      // Fall back to transparent local template below
+    }
+  }
+
+  const sp = String(pet.species || 'Pet').replace(/[^a-zA-Z0-9]/g, '');
+  const city = String(missingReport.city || 'Community').replace(/[^a-zA-Z0-9]/g, '');
+  const nm = String(pet.name || 'Missing Pet');
+  return {
+    gemini_configured: false,
+    ai_provider: 'fallback_template',
+    warning: AI_URL
+      ? 'AI service unreachable or GEMINI_API_KEY unset; generated local draft template for review.'
+      : 'VITE_AI_URL is not configured; generated local draft template for owner review.',
+    title: `MISSING ${sp.toUpperCase()}: ${nm}${pet.license_no ? ` (${pet.license_no})` : ''}`,
+    warning_banner: `URGENT MISSING PET ALERT – Last seen near ${missingReport.last_seen_location}, ${missingReport.city}. Do not chase; report sighting or scan the PetNova QR tag.`,
+    caption: [
+      `MISSING PET ALERT: Have you seen ${nm}?`,
+      `${nm} is a ${[pet.age, pet.color, pet.breed, pet.species].filter(Boolean).join(' ')}${pet.license_no ? ` (Pet ID: ${pet.license_no})` : ''}.`,
+      pet.marks ? `Distinctive markings: ${pet.marks}.` : null,
+      `Last seen near ${missingReport.last_seen_location}, ${missingReport.city}.`,
+      missingReport.description ? `Details: ${missingReport.description}` : null,
+      `If spotted, tap "Found This Pet" or open the secure QR ID link: ${qrIdentifyUrl}`,
+    ].filter(Boolean).join('\n\n'),
+    hashtags: `#MissingPet #PetNova #Find${nm.replace(/[^a-zA-Z0-9]/g, '')} #Lost${sp} #${city}Pets`,
+    visual_summary: `${[pet.color, pet.breed, pet.species].filter(Boolean).join(' ')}${pet.marks ? ` with ${pet.marks}` : ''}.`,
+  };
+}
+
+/** Analyzes a found-pet photo via backend/ai-service Gemini endpoint, or returns CLIP-based detection summary. */
+export async function analyzeFoundPetAI({ file, notes = '', speciesHint = '', clipResult = null }) {
+  if (AI_URL && file) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const fd = new FormData();
+      fd.append('file', file, file.name);
+      fd.append('notes', notes);
+      fd.append('species_hint', speciesHint);
+      const res = await fetch(`${AI_URL}/gemini/analyze-found-pet`, {
+        method: 'POST',
+        body: fd,
+        headers: data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {},
+      });
+      if (res.ok) return await res.json();
+    } catch {
+      // Fall back below
+    }
+  }
+  const detected = clipResult?.photos?.[0]?.detected_species || speciesHint || 'Unknown';
+  const prob = clipResult?.photos?.[0]?.pet_probability;
+  return {
+    gemini_configured: false,
+    ai_provider: 'clip_browser',
+    species: detected,
+    breed_characteristics: 'CLIP visual embedding extracted (configure VITE_AI_URL + GEMINI_API_KEY for detailed Gemini breed/feature analysis)',
+    fur_color: '',
+    distinctive_markings: notes || '',
+    summary: `CLIP verified pet photo (${prob != null ? Math.round(prob * 100) + '% confidence' : 'checked'}) as ${detected}. Matches are ranked by 512-d cosine similarity.`,
+  };
+}

@@ -12,12 +12,14 @@ export default function Login() {
   const nav = useNavigate();
   const from = useLocation().state?.from || '/dashboard';
   const [mode, setMode] = useState('login');
-  const [f, setF] = useState({ email: '', password: '', full_name: '', phone: '' });
+  const [f, setF] = useState({ email: '', password: '', full_name: '', phone: '', location: 'Bengaluru' });
+  const [roles, setRoles] = useState({ pet_owner: true, community_user: true });
   const [msg, setMsg] = useState('');
   const [sent, setSent] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const toggleRole = (k) => setRoles((prev) => (!prev[k] ? { ...prev, [k]: true } : prev.pet_owner && prev.community_user ? { ...prev, [k]: false } : prev));
   if (user?.email_confirmed_at) return <Navigate to={from} replace />;
   if (user) return <Navigate to="/verify" replace />;
 
@@ -27,9 +29,10 @@ export default function Login() {
     if (mode === 'signup' && !PHONE.test(f.phone.trim())) return setMsg('Enter a valid 10-digit Indian mobile number.');
     setBusy(true);
     try {
+      const account_roles = [...(roles.pet_owner ? ['pet_owner'] : []), ...(roles.community_user ? ['community_user'] : [])];
       const res = mode === 'login'
         ? await supabase.auth.signInWithPassword({ email: f.email, password: f.password })
-        : await supabase.auth.signUp({ email: f.email, password: f.password, options: { emailRedirectTo: `${window.location.origin}/welcome`, data: { full_name: f.full_name, phone: f.phone.trim() } } });
+        : await supabase.auth.signUp({ email: f.email, password: f.password, options: { emailRedirectTo: `${window.location.origin}/welcome`, data: { full_name: f.full_name, phone: f.phone.trim(), city: f.location.trim() || 'Bengaluru', location: f.location.trim() || 'Bengaluru', account_roles } } });
       if (res.error) {
         if (/confirm/i.test(res.error.message)) setUnconfirmed(true);
         return setMsg(res.error.message);
@@ -79,6 +82,18 @@ export default function Login() {
         {mode === 'signup' && <>
           <Field label="Full name"><input className="input" required autoComplete="name" value={f.full_name} onChange={set('full_name')} /></Field>
           <Field label="Mobile number" hint="Private. Never shown publicly."><input className="input" required type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={f.phone} onChange={set('phone')} /></Field>
+          <Field label="Location (City / Neighbourhood)"><input className="input" value={f.location} onChange={set('location')} placeholder="e.g. Indiranagar, Bengaluru" /></Field>
+          <div>
+            <span className="label">Account roles</span>
+            <div className="grid grid-cols-2 gap-2">
+              <label className={`flex cursor-pointer items-center gap-2 rounded-2xl border p-2.5 text-xs font-bold ${roles.pet_owner ? 'border-nova bg-nova/10 text-nova-dark' : 'border-cocoa/15'}`}>
+                <input type="checkbox" checked={roles.pet_owner} onChange={() => toggleRole('pet_owner')} /> Pet Owner
+              </label>
+              <label className={`flex cursor-pointer items-center gap-2 rounded-2xl border p-2.5 text-xs font-bold ${roles.community_user ? 'border-nova bg-nova/10 text-nova-dark' : 'border-cocoa/15'}`}>
+                <input type="checkbox" checked={roles.community_user} onChange={() => toggleRole('community_user')} /> Community Finder
+              </label>
+            </div>
+          </div>
         </>}
         <Field label="Email"><input type="email" className="input" required autoComplete="email" value={f.email} onChange={set('email')} /></Field>
         <Field label="Password" hint={mode === 'signup' ? 'At least 8 characters.' : undefined}><input type="password" minLength={mode === 'signup' ? 8 : 6} className="input" required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={set('password')} /></Field>

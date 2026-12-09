@@ -1,9 +1,10 @@
 import { Link } from 'react-router-dom';
-import { Eye, PawPrint, Search, Siren } from 'lucide-react';
+import { Eye, PawPrint, QrCode, Search, Siren } from 'lucide-react';
 
 const OPTIONS = [
   [PawPrint, 'My pet is lost', 'Create a lost report. AI compares it with every found pet and alerts the community.', '/report/lost', 'bg-red-100 text-red-700'],
-  [Search, 'I found a pet', 'Report a found animal. AI checks lost reports and registered pets for a match.', '/report/found', 'bg-green-100 text-green-700'],
+  [Search, 'I found a pet', 'Report a found animal. AI checks lost reports and registered pets for a match.', '/found-pet', 'bg-green-100 text-green-700'],
+  [QrCode, 'Scan QR / Search Pet ID', 'Scan a collar QR tag or look up a License ID immediately.', '/scan', 'bg-amber-100 text-amber-800'],
   [Eye, 'I saw a lost pet', 'Report a sighting so the owner gets notified straight away.', '/sighting', 'bg-blue-100 text-blue-700'],
   [Siren, 'Animal needs rescue', 'Injured, trapped or abandoned? Alert verified rescue partners.', '/emergency', 'bg-red-600 text-white'],
 ];
