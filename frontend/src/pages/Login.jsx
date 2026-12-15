@@ -16,6 +16,7 @@ export default function Login() {
   const [roles, setRoles] = useState({ pet_owner: true, community_user: true });
   const [msg, setMsg] = useState('');
   const [sent, setSent] = useState(false);
+  const [otp, setOtp] = useState('');
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -35,7 +36,15 @@ export default function Login() {
         : await supabase.auth.signUp({ email: f.email, password: f.password, options: { emailRedirectTo: `${window.location.origin}/welcome`, data: { full_name: f.full_name, phone: f.phone.trim(), city: f.location.trim() || 'Bengaluru', location: f.location.trim() || 'Bengaluru', account_roles } } });
       if (res.error) {
         if (/confirm/i.test(res.error.message)) setUnconfirmed(true);
+        if (/rate limit|email rate/i.test(res.error.message)) {
+          return setMsg(`${res.error.message} — Supabase's default built-in emailer allows only 2 auth emails/hour. Wait ~1 hour, configure Custom SMTP in Supabase Authentication, or confirm the user manually in Supabase Dashboard → Authentication → Users.`);
+        }
         return setMsg(res.error.message);
+      }
+      // Supabase returns identities: [] without sending an email if this email already exists.
+      if (mode === 'signup' && Array.isArray(res.data?.user?.identities) && res.data.user.identities.length === 0) {
+        setUnconfirmed(true);
+        return setMsg('An account with this email already exists, so no new signup email was sent. Try signing in, or tap "Resend verification e-mail" below if it is not verified yet.');
       }
       if (mode === 'signup' && !res.data.session) return setSent(true);   // account created, waiting for e-mail confirmation
       nav(mode === 'signup' ? '/welcome' : from);
@@ -48,9 +57,34 @@ export default function Login() {
 
   const resend = async () => {
     if (!configured) return setMsg(CONFIGURATION_ERROR);
-    const { error } = await supabase.auth.resend({ type: 'signup', email: f.email, options: { emailRedirectTo: `${window.location.origin}/welcome` } });
-    setMsg(error ? error.message : 'Verification e-mail sent again. Check your inbox and spam folder.');
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.resend({ type: 'signup', email: f.email, options: { emailRedirectTo: `${window.location.origin}/welcome` } });
+      if (error) {
+        setMsg(/rate limit|email rate/i.test(error.message)
+          ? `${error.message} — Supabase's free built-in SMTP is limited to 2 emails/hour. Configure Custom SMTP or verify the user under Supabase Dashboard → Authentication → Users.`
+          : error.message);
+      } else {
+        setMsg('Verification e-mail sent again. Check Inbox, Spam, and Promotions folders.');
+      }
+    } finally {
+      setBusy(false);
+    }
   };
+
+  async function verifyCode(e) {
+    e.preventDefault();
+    if (!otp.trim()) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const { error } = await supabase.auth.verifyOtp({ email: f.email, token: otp.trim(), type: 'signup' });
+      if (error) return setMsg(error.message);
+      nav('/welcome');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function reset() {
     if (!configured) return setMsg(CONFIGURATION_ERROR);
@@ -65,9 +99,16 @@ export default function Login() {
         <div className="card space-y-4 text-center">
           <p className="text-5xl">📬</p>
           <h1 className="text-3xl font-extrabold">Verify your email</h1>
-          <p className="text-cocoa-soft">We sent a confirmation link to <b>{f.email}</b>. Open it on this phone or computer to verify your account. You&apos;ll then be invited to add pet photos or explore PetNova.</p>
+          <p className="text-cocoa-soft">We sent a confirmation link to <b>{f.email}</b> (verification is via email, not SMS). Check Inbox, Spam, and Promotions.</p>
+          <p className="rounded-2xl bg-amber-50 p-3 text-left text-xs text-amber-900">
+            <b>Checking Gmail on your phone?</b> A <code>http://localhost:5173</code> link will not open on a mobile phone unless opened on this PC browser. Either open the email link on this PC, or enter a 6-digit email code below if your Supabase email template includes <code>{'{{ .Token }}'}</code>.
+          </p>
+          <form onSubmit={verifyCode} className="flex gap-2">
+            <input className="input flex-1 text-center font-mono tracking-widest" maxLength={8} placeholder="6-digit code (optional)" value={otp} onChange={(e) => setOtp(e.target.value)} />
+            <button type="submit" disabled={busy || !otp.trim()} className="btn-ghost !px-4 text-sm">Verify code</button>
+          </form>
           {msg && <p className="rounded-2xl bg-sand p-3 text-sm">{msg}</p>}
-          <button onClick={resend} className="btn-ghost w-full">Resend e-mail</button>
+          <button type="button" onClick={resend} disabled={busy} className="btn-ghost w-full">{busy ? 'Sending…' : 'Resend e-mail'}</button>
           <button onClick={() => { setSent(false); setMode('login'); setMsg(''); }} className="btn-primary w-full">I verified, sign in</button>
         </div>
       </div>

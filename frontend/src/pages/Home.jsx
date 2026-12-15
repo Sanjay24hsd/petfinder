@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Search, Sparkles, QrCode, BellRing, HeartHandshake, ShieldCheck, PawPrint } from 'lucide-react';
+import { Camera, Search, Sparkles, QrCode, BellRing, HeartHandshake, ShieldCheck, PawPrint } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { PetCard, Section } from '../components/Common';
 import { fmtDay, placeholderImg } from '../lib/util';
@@ -39,7 +39,8 @@ export default function Home() {
             <h1 className="mt-4 text-5xl font-extrabold leading-tight md:text-6xl">Lost Your Pet? Let&apos;s Bring Them Home.</h1>
             <p className="mt-5 max-w-xl text-lg text-cocoa-soft">One platform to find missing pets, report found animals and reunite families through technology and community support.</p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link to="/report/lost" className="btn-primary">Report Lost Pet</Link>
+              <Link to="/identify" className="btn-primary"><Camera className="h-4 w-4" />Identify a Pet Using AI Camera</Link>
+              <Link to="/report/lost" className="btn-ghost">Report Lost Pet</Link>
               <Link to="/found-pet" className="btn-ghost">Report Found Pet</Link>
               <Link to="/feed" className="btn-ghost"><Search className="h-4 w-4" />Community Feed</Link>
               <Link to="/scan" className="btn-ghost"><QrCode className="h-4 w-4" />Scan QR / ID</Link>
@@ -63,6 +64,20 @@ export default function Home() {
         <p className="col-span-full text-center text-xs text-cocoa-soft">Live counts from real reports. Demo listings are labelled and excluded from these figures.</p>
       </section>
 
+      <Section title="Identify a Pet Using AI Camera" subtitle="Found an animal? Point your camera at it and see visually similar pets in seconds — no report is created until you choose to file one.">
+        <div className="card flex flex-col items-start justify-between gap-5 bg-gradient-to-r from-sand to-white md:flex-row md:items-center">
+          <div className="flex items-start gap-4">
+            <span className="grid h-16 w-16 shrink-0 place-items-center rounded-3xl bg-nova text-white"><Camera className="h-8 w-8" /></span>
+            <div>
+              <h3 className="text-2xl font-extrabold">Scan a pet with AI</h3>
+              <p className="mt-1 max-w-2xl text-sm text-cocoa-soft">Live camera preview, capture or upload, front/rear switch and a ranked visual-match dashboard. Works on phones, tablets and desktop.</p>
+              <p className="mt-2 flex items-center gap-1 text-xs text-green-800"><ShieldCheck className="h-4 w-4" />Guests can identify; owner contact details stay private.</p>
+            </div>
+          </div>
+          <Link to="/identify" className="btn-primary shrink-0">Open AI Camera →</Link>
+        </div>
+      </Section>
+
       <Section title="Recently Lost Pets" action={<Link to="/pets?kind=lost" className="font-bold text-nova">View all →</Link>}>
         <Grid items={lost} kind="lost" empty="No lost pets reported yet." />
       </Section>
@@ -71,8 +86,9 @@ export default function Home() {
       </Section>
 
       <Section title="Smart tools that bring pets home" subtitle="Beyond listings: matching, tags, alerts and a rescue network, all in one place.">
-        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-5">
           {[
+            [Camera, 'AI Pet Camera', 'Capture or upload a photo and instantly see visually similar registered pets and lost reports.', '/identify'],
             [Sparkles, 'AI Pet Matching', 'Upload a photo and compare it with found-pet photos using CLIP image embeddings.', '/match'],
             [QrCode, 'QR Pet Identification', 'A scannable collar tag that links finders to your pet’s profile, with owner details kept private.', '/dashboard?tab=qr'],
             [BellRing, 'Nearby Pet Alerts', 'Choose a 1, 5, 10 or 25 km radius and get notified about new reports.', '/dashboard?tab=settings'],

@@ -75,8 +75,8 @@ async function analyzeBrowser(files) {
 }
 
 /** Analyse 1-5 already-compressed photos. Never returns an unchecked result: failures throw. */
-export async function analyzePhotos(files) {
-  if (AI_URL) {
+export async function analyzePhotos(files, forceBrowser = false) {
+  if (AI_URL && !forceBrowser) {
     try { return await analyzeServer(files); } catch (e) { if (e.fatal) throw e; /* network problem: fall back to the browser model */ }
   }
   try { return await analyzeBrowser(files); } catch (e) {
@@ -104,6 +104,172 @@ export function assertPets(result, selectedSpecies) {
 export async function embedSingleImage(file) {
   const res = await analyzePhotos([file]);
   return res?.embedding || null;
+}
+
+const isMigrationError = (err) => /does not exist|schema cache|could not find the (function|table)/i.test(String(err?.message || err));
+
+const visualCategory = (sim) =>
+  sim >= 0.80 ? 'Very high visual similarity' : sim >= 0.65 ? 'High visual similarity'
+    : sim >= 0.50 ? 'Potential match' : 'Below threshold';
+
+const parseVector = (v) => {
+  if (Array.isArray(v)) return v;
+  if (typeof v !== 'string') return null;
+  try { const a = JSON.parse(v); return Array.isArray(a) ? a : null; } catch { return null; }
+};
+
+const cosine = (a, b) => {
+  if (!a || !b || a.length !== b.length) return 0;
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  return na && nb ? dot / Math.sqrt(na * nb) : 0;
+};
+
+async function identifyFromPublicTables(embedding, species) {
+  const [photosRes, lostRes] = await Promise.all([
+    supabase.from('pet_photos').select('pet_id,photo_url,embedding')
+      .eq('is_public', true).eq('ai_accessible', true).not('embedding', 'is', null).limit(1000),
+    supabase.from('lost_reports').select('id,pet_id,pet_name,species,breed,color,photos,locality,city,last_seen,status,report_code,embedding')
+      .eq('status', 'approved').not('embedding', 'is', null).limit(1000),
+  ]);
+  const candidates = new Map();
+  for (const row of photosRes.data || []) {
+    const sim = cosine(embedding, parseVector(row.embedding));
+    if (sim <= 0.5) continue;
+    if (!candidates.has(row.pet_id) || sim > candidates.get(row.pet_id).similarity) {
+      candidates.set(row.pet_id, { pet_id: row.pet_id, photo_url: row.photo_url, similarity: sim, source: 'registered_pet' });
+    }
+  }
+  const postByPet = new Map();
+  const petIds = [...candidates.keys()].filter((k) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(k));
+  if (petIds.length) {
+    const { data } = await supabase.from('missing_pet_posts')
+      .select('pet_id,pet_name,species,breed,city,missing_location,license_no,qr_code,photo_urls,status')
+      .in('pet_id', petIds).limit(1000);
+    for (const p of data || []) if (!postByPet.has(p.pet_id)) postByPet.set(p.pet_id, p);
+  }
+  for (const row of lostRes.data || []) {
+    const sim = cosine(embedding, parseVector(row.embedding));
+    if (sim <= 0.5) continue;
+    if (row.pet_id && candidates.has(row.pet_id)) {
+      const c = candidates.get(row.pet_id);
+      if (sim > c.similarity) { c.similarity = sim; if (row.photos?.[0]) c.photo_url = row.photos[0]; }
+      c.lost = row;
+    } else if (row.pet_id) {
+      candidates.set(row.pet_id, { pet_id: row.pet_id, photo_url: row.photos?.[0], similarity: sim, source: 'registered_pet', lost: row });
+    } else {
+      candidates.set(`lost:${row.id}`, {
+        lost_report_id: row.id, report_code: row.report_code, pet_name: row.pet_name,
+        species: row.species, breed: row.breed, color: row.color, photo_url: row.photos?.[0],
+        similarity: sim, last_seen_location: row.locality, city: row.city,
+        last_seen_at: row.last_seen, lost_status: row.status, source: 'lost_report',
+      });
+    }
+  }
+  return [...candidates.values()]
+    .map((c) => {
+      const meta = postByPet.get(c.pet_id) || {};
+      const lost = c.lost || {};
+      const matchSpecies = meta.species || lost.species || null;
+      const sim = c.similarity;
+      return {
+        pet_id: c.pet_id || null,
+        pet_name: meta.pet_name || lost.pet_name || null,
+        species: matchSpecies,
+        breed: meta.breed || lost.breed || null,
+        color: lost.color || null,
+        photo_url: c.photo_url || meta.photo_urls?.[0] || null,
+        license_no: meta.license_no || null,
+        qr_code: meta.qr_code || null,
+        lost_report_id: lost.id || null,
+        report_code: lost.report_code || null,
+        lost_status: lost.status || null,
+        last_seen_location: meta.missing_location || lost.locality || null,
+        city: meta.city || lost.city || null,
+        last_seen_at: lost.last_seen || null,
+        similarity: Math.round(sim * 10000) / 10000,
+        similarity_percent: Math.round(sim * 100),
+        category: visualCategory(sim),
+        source: c.source,
+        requires_manual_review: true,
+        _species: matchSpecies,
+      };
+    })
+    .filter((m) => !species || !m._species || String(m._species).toLowerCase() === String(species).toLowerCase())
+    .sort((a, b) => b.similarity - a.similarity)
+    .slice(0, 10)
+    .map(({ _species, ...rest }) => rest);
+}
+
+/** Identify a captured pet photo against public, privacy-safe registered pet profiles and lost reports.
+ *  Uses the Python service when configured; otherwise the browser CLIP model and the
+ *  identify_pet_candidates RPC, with a public-table fallback when migration 003 is not applied. */
+export async function identifyPet(file, speciesHint = null) {
+  if (AI_URL) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const fd = new FormData();
+      fd.append('files', file, file.name || 'pet-capture.jpg');
+      if (speciesHint) fd.append('species', speciesHint);
+      const res = await fetch(`${AI_URL}/identify-pet`, {
+        method: 'POST', body: fd,
+        headers: data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {},
+      });
+      if (!res.ok) {
+        const detail = (await res.json().catch(() => ({}))).detail;
+        throw new Error(detail || `AI service error (${res.status})`);
+      }
+      const j = await res.json();
+      if (j.candidates_available === false) throw new Error('Candidate index unavailable');
+      return {
+        provider: 'server',
+        analysis: j.analysis || {},
+        embedding: j.embedding || null,
+        detected_species: j.detected_species || j.analysis?.detected_species || speciesHint || null,
+        matches: (j.matches || []).filter((m) => m.similarity > 0.5).slice(0, 10),
+        candidates_available: true,
+        migrationAvailable: true,
+        notice: j.notice,
+      };
+    } catch {
+      // Fall through: guest-safe browser model + public candidate query.
+    }
+  }
+
+  const analysis = await analyzePhotos([file], true);
+  const detected = assertPets(analysis, null);
+  const species = detected || speciesHint || null;
+  const { data, error } = await supabase.rpc('identify_pet_candidates', {
+    query_embedding: toVector(analysis.embedding),
+    query_species: species,
+    lim: 10,
+    min_similarity: 0.5,
+  });
+  if (error) {
+    if (!isMigrationError(error)) throw error;
+    const matches = await identifyFromPublicTables(analysis.embedding, species);
+    return {
+      provider: 'browser',
+      analysis: analysis.photos[0] || {},
+      embedding: analysis.embedding,
+      detected_species: species,
+      matches,
+      candidates_available: true,
+      migrationAvailable: false,
+      fallback: 'public_tables',
+      notice: 'Visual similarity only. A match is not a confirmed identity.',
+    };
+  }
+  return {
+    provider: aiMode,
+    analysis: analysis.photos[0] || {},
+    embedding: analysis.embedding,
+    detected_species: species,
+    matches: (data || []).filter((m) => m.similarity > 0.5).slice(0, 10),
+    candidates_available: true,
+    migrationAvailable: true,
+    notice: 'Visual similarity only. A match is not a confirmed identity.',
+  };
 }
 
 /** Generates a privacy-safe missing-pet social post via backend/ai-service Gemini endpoint, or transparent local draft if AI_URL / GEMINI_API_KEY is unset. */

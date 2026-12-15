@@ -32,6 +32,7 @@ SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+IDENTIFY_MIN_SIMILARITY = float(os.getenv("IDENTIFY_MIN_SIMILARITY", "0.50"))
 
 # label -> species name used by PetNova
 ANIMALS = {
@@ -135,6 +136,100 @@ def _analyze_image(img: Image.Image) -> tuple[dict, torch.Tensor]:
 @app.get("/health")
 def health():
     return {"ok": True, "model": MODEL_ID, "device": device, "pet_threshold": PET_THRESHOLD}
+
+
+def _visual_category(similarity: float) -> str:
+    if similarity >= 0.80:
+        return "Very high visual similarity"
+    if similarity >= 0.65:
+        return "High visual similarity"
+    if similarity >= IDENTIFY_MIN_SIMILARITY:
+        return "Potential match"
+    return "Below threshold"
+
+
+@app.post("/identify-pet")
+async def identify_pet(
+    files: list[UploadFile] = File(...),
+    species: str | None = Form(default=None),
+    authorization: str | None = Header(default=None),
+):
+    """Verify a captured photo, embed it and rank visually similar public pet profiles.
+
+    Guests may call this endpoint: it only returns privacy-safe columns produced by the
+    identify_pet_candidates SECURITY DEFINER RPC. No owner contact details or embeddings
+    are ever exposed. A similarity is a visual hint, never a confirmed identity.
+    """
+    if not 1 <= len(files) <= MAX_FILES:
+        raise HTTPException(400, f"Send between 1 and {MAX_FILES} photos")
+
+    photos, pet_embeddings = [], []
+    for f in files:
+        data = await f.read()
+        if len(data) > MAX_BYTES:
+            raise HTTPException(413, "Photo is larger than 8 MB")
+        verdict, emb = _analyze_image(_open(data))
+        photos.append(verdict)
+        if verdict["is_pet"]:
+            pet_embeddings.append(emb)
+
+    if not pet_embeddings:
+        raise HTTPException(400, "The photo does not appear to show a pet. Please use a clearer photo.")
+
+    mean = torch.stack(pet_embeddings).mean(dim=0)
+    embedding = (mean / mean.norm()).cpu().tolist()
+    detected = photos[0]["detected_species"] or species or None
+
+    matches: list[dict] = []
+    candidates_available = False
+    if SUPABASE_URL and SUPABASE_ANON_KEY:
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                r = await client.post(
+                    f"{SUPABASE_URL}/rest/v1/rpc/identify_pet_candidates",
+                    headers={
+                        "apikey": SUPABASE_ANON_KEY,
+                        "Authorization": f"Bearer {SUPABASE_ANON_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "query_embedding": "[" + ",".join(str(x) for x in embedding) + "]",
+                        "query_species": detected,
+                        "lim": 10,
+                        "min_similarity": IDENTIFY_MIN_SIMILARITY,
+                    },
+                )
+            if r.status_code == 200:
+                matches = r.json() or []
+                candidates_available = True
+        except Exception as exc:
+            raise HTTPException(502, f"Could not reach the pet profile index: {exc}")
+
+    ranked = []
+    for m in matches:
+        sim = float(m.get("similarity") or 0)
+        if sim <= IDENTIFY_MIN_SIMILARITY:
+            continue
+        ranked.append({
+            **m,
+            "similarity": round(sim, 4),
+            "similarity_percent": round(sim * 100),
+            "category": _visual_category(sim),
+            "requires_manual_review": True,
+        })
+    ranked.sort(key=lambda x: x["similarity"], reverse=True)
+
+    return {
+        "model": MODEL_ID,
+        "provider": "server",
+        "analysis": photos[0],
+        "embedding": embedding,
+        "detected_species": detected,
+        "matches": ranked[:10],
+        "min_similarity": IDENTIFY_MIN_SIMILARITY,
+        "candidates_available": candidates_available,
+        "notice": "Visual similarity only. A match is not a confirmed identity.",
+    }
 
 
 @app.post("/analyze")

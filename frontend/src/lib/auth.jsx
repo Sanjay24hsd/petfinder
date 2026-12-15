@@ -14,8 +14,13 @@ export function AuthProvider({ children }) {
 
   const loadProfile = useCallback(async (uid) => {
     if (!uid) return setProfile(null);
-    const { data } = await supabase.from('profiles').select('*').eq('id', uid).single();
-    setProfile(data);
+    const { data } = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle();
+    if (data) {
+      setProfile(data);
+      return;
+    }
+    const { data: healed } = await supabase.rpc('ensure_profile').then((r) => r, () => ({ data: null }));
+    setProfile(healed || null);
   }, []);
 
   useEffect(() => {

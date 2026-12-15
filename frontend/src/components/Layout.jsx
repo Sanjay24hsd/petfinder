@@ -6,7 +6,7 @@ import { useNotifications } from '../lib/notifications';
 import { configured } from '../lib/supabase';
 
 const links = [
-  ['/feed', 'Community Feed'], ['/pets', 'Find a Pet'], ['/scan', 'Scan / Found'],
+  ['/identify', 'AI Camera'], ['/feed', 'Community Feed'], ['/pets', 'Find a Pet'], ['/scan', 'Scan / Found'],
   ['/report/lost', 'Report Lost'], ['/match', 'AI Match'], ['/rescue', 'Rescue Network'], ['/stories', 'Success Stories'],
 ];
 

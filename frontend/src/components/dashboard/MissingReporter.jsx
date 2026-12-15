@@ -155,10 +155,25 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
         <div className="flex items-start gap-3 rounded-3xl bg-green-100 p-5 text-green-900">
           <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0" />
           <div className="space-y-1 text-sm">
-            <p className="font-extrabold">Missing-pet post published to the Community Feed!</p>
+            <p className="font-extrabold">
+              {publishedInfo.fallback_core
+                ? 'Missing-pet report published to core Lost Reports, Map & AI Match alerts!'
+                : 'Missing-pet post published to the Community Feed!'}
+            </p>
+            {publishedInfo.fallback_core && (
+              <p className="text-xs text-green-800">
+                Note: Your Supabase database is running core schema v2 without Migration 002, so the report was saved as a Lost Report ({publishedInfo.lost_report?.report_code}). Run <code>backend/supabase/migrations/002_migrate_petnova_features.sql</code> on your own Supabase project for full Instagram-style Community Feed posts.
+              </p>
+            )}
             <div className="flex flex-wrap gap-3 pt-1">
-              <Link to={`/feed?post=${publishedInfo.post.id}`} className="font-bold underline">View in Community Feed →</Link>
-              <Link to={`/pets/lost/${publishedInfo.lost_report.id}`} className="font-bold underline">View Map &amp; Sightings →</Link>
+              {publishedInfo.post?.id ? (
+                <Link to={`/feed?post=${publishedInfo.post.id}`} className="font-bold underline">View in Community Feed →</Link>
+              ) : (
+                <Link to="/feed" className="font-bold underline">View Community Feed →</Link>
+              )}
+              {publishedInfo.lost_report?.id && (
+                <Link to={`/pets/lost/${publishedInfo.lost_report.id}`} className="font-bold underline">View Map &amp; Sightings →</Link>
+              )}
             </div>
           </div>
         </div>
@@ -232,6 +247,15 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
             <h2 className="flex items-center gap-2 text-2xl font-extrabold"><Eye className="h-6 w-6 text-nova" /> Preview Before Publishing</h2>
             <span className="badge bg-sand">{preview.aiPost.gemini_configured ? `AI: ${preview.aiPost.ai_provider}` : 'Local Draft Template'}</span>
           </div>
+
+          {preview.draft?._fallback_core && (
+            <div className="flex items-start gap-2 rounded-2xl bg-amber-50 p-3 text-xs text-amber-900">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Running in core database compatibility mode (Migration 002 is not applied on this Supabase database). Confirming will still publish your Lost Pet report, trigger AI matching, and alert nearby users.
+              </span>
+            </div>
+          )}
 
           {preview.aiPost.warning && (
             <div className="flex items-start gap-2 rounded-2xl bg-amber-50 p-3 text-xs text-amber-900">
@@ -311,7 +335,12 @@ export function MyMissingPostsSection({ posts, reload, onReportNew }) {
                 <p className="text-xs text-cocoa-soft">{p.missing_location}, {p.city} · {fmtDate(p.published_at)}</p>
                 <p className="line-clamp-2 text-sm text-cocoa-soft">{p.caption}</p>
                 <div className="flex flex-wrap gap-3 pt-1 text-xs font-bold">
-                  <Link to={`/feed?post=${p.id}`} className="text-nova hover:underline">View in Community Feed</Link>
+                  <Link
+                    to={p._fallback_core && p.lost_report_id ? `/pets/lost/${p.lost_report_id}` : `/feed?post=${p.id}`}
+                    className="text-nova hover:underline"
+                  >
+                    {p._fallback_core ? 'View Report Details' : 'View in Community Feed'}
+                  </Link>
                   {p.status === 'missing' && (
                     <button type="button" onClick={() => markReunited(p)} className="inline-flex items-center gap-1 text-green-700 hover:underline">
                       <PartyPopper className="h-3.5 w-3.5" /> Confirm Reunited

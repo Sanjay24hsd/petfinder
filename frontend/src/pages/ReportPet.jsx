@@ -76,7 +76,15 @@ export default function ReportPet() {
       const row = lost
         ? { ...base, pet_id: f.pet_id || null, pet_name: f.pet_name || null, microchip: f.microchip || null, last_seen: new Date(f.when).toISOString() }
         : { ...base, condition: f.condition, has_pet: f.has_pet === 'true', found_at: new Date(f.when).toISOString() };
-      const { data, error } = await supabase.from(lost ? 'lost_reports' : 'found_reports').insert(row).select().single();
+      let { data, error } = await supabase.from(lost ? 'lost_reports' : 'found_reports').insert(row).select().single();
+      if (error && /_owner_id_fkey|foreign key/i.test(String(error.message || error.details || ''))) {
+        const { error: healErr } = await supabase.rpc('ensure_profile');
+        if (!healErr) {
+          ({ data, error } = await supabase.from(lost ? 'lost_reports' : 'found_reports').insert(row).select().single());
+        } else {
+          throw new Error('Your profile row is missing in the database. Run backend/supabase/migrations/004_ensure_profile_rpc.sql in your Supabase SQL Editor once.');
+        }
+      }
       if (error) throw error;
       await supabase.from('report_private').insert({ kind, report_id: data.id, user_id: user.id, contact_name: f.contact_name, contact_phone: f.contact_phone });
       setBusy('Matching with existing reports and registered pets…');

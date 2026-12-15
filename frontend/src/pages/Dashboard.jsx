@@ -13,6 +13,8 @@ import {
   exportUserPersonalData,
   fetchCommunityFeed,
   isMigrationRequiredError,
+  listOwnerCameraMatches,
+  markNotificationReadAction,
   listOwnerPetsFull,
   rotateQrCodeRpc,
 } from '../lib/petnovaApi';
@@ -20,6 +22,7 @@ import { compressImage, esc, fmtDate, placeholderImg, uploadPhotos } from '../li
 import { AddPetSection, MyPetsSection, PetPhotosSection } from '../components/dashboard/PetManager';
 import { MyMissingPostsSection, ReportMissingSection } from '../components/dashboard/MissingReporter';
 import { OwnerAiMatchesSection, OwnerFoundReportsSection } from '../components/dashboard/OwnerMatchesAndFound';
+import { OwnerAiFoundMatchesSection } from '../components/dashboard/OwnerAiFoundMatches';
 import CommunityFeed from './CommunityFeed';
 import FoundPetReport from './FoundPetReport';
 
@@ -33,6 +36,7 @@ const OWNER_TABS = [
   ['report_missing', 'Report Missing Pet'],
   ['missing_posts', 'My Missing Pet Posts'],
   ['found_reports', 'Found Pet Reports'],
+  ['ai_found_matches', 'AI Found Pet Matches'],
   ['matches', 'AI Matches'],
   ['lost', 'Lost Reports'],
   ['found', 'Found Reports'],
@@ -117,6 +121,10 @@ export default function Dashboard() {
     }));
   }, [user.id]);
 
+  const [cameraMatches, reloadCameraMatches] = useAsync(async () => {
+    try { return await listOwnerCameraMatches(user.id); } catch { return []; }
+  }, [user.id]);
+
   const [ownerFoundReports, reloadOwnerFound] = useAsync(async () => {
     const { data, error } = await supabase
       .from('found_pet_reports')
@@ -133,6 +141,7 @@ export default function Dashboard() {
     reloadPets();
     reloadMyPosts();
     reloadMatches();
+    reloadCameraMatches();
     reloadOwnerFound();
   };
 
@@ -190,6 +199,7 @@ export default function Dashboard() {
             missing_posts: <MyMissingPostsSection posts={myPosts} reload={reloadAll} onReportNew={() => setTab('report_missing')} />,
             found_reports: <OwnerFoundReportsSection reports={ownerFoundReports} />,
             matches: <OwnerAiMatchesSection matches={matches} reload={reloadAll} />,
+            ai_found_matches: <OwnerAiFoundMatchesSection matches={cameraMatches} reload={reloadAll} />,
             lost: <Reports kind="lost" />,
             found: <Reports kind="found" />,
             sightings: <Sightings />,
@@ -520,9 +530,13 @@ function Notifs() {
   const { unread, refresh } = useNotifications();
   const [rows, reload] = useRows(() => supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(100));
   useEffect(() => { reload(); }, [unread, reload]);
-  const open = async (n) => { await supabase.from('notifications').update({ read: true }).eq('id', n.id); reload(); refresh(); };
+  const open = async (n) => {
+    try { await markNotificationReadAction(n.id); }
+    catch { await supabase.from('notifications').update({ read: true }).eq('id', n.id); }
+    reload(); refresh();
+  };
   return <><H>Notifications</H><button className="mb-4 text-sm font-bold text-nova" onClick={async () => { await supabase.from('notifications').update({ read: true }).eq('user_id', user.id).eq('read', false); reload(); refresh(); }}>Mark all read</button>
-    {!rows ? <Spinner /> : rows.length === 0 ? <Empty>You are all caught up.</Empty> : <div className="space-y-3">{rows.map((n) => <Link key={n.id} to={n.link || '#'} onClick={() => open(n)} className={`card block !p-4 ${n.read ? 'opacity-60' : 'border-l-4 border-nova'}`}><p className="font-extrabold">{n.title}</p><p className="text-sm text-cocoa-soft">{n.body}</p><p className="mt-1 text-xs">{fmtDate(n.created_at)}</p></Link>)}</div>}</>;
+    {!rows ? <Spinner /> : rows.length === 0 ? <Empty>You are all caught up.</Empty> : <div className="space-y-3">{rows.map((n) => <Link key={n.id} to={n.link || '#'} onClick={() => open(n)} className={`card flex gap-3 !p-4 ${n.read ? 'opacity-60' : 'border-l-4 border-nova'}`}>{n.photo_url && <img src={n.photo_url} alt="" className="h-16 w-16 shrink-0 rounded-2xl object-cover" />}<div><p className="font-extrabold">{n.title}</p><p className="text-sm text-cocoa-soft">{n.body}</p><p className="mt-1 text-xs">{fmtDate(n.created_at)}{n.delivery_status ? ` · ${n.delivery_status}` : ''}</p></div></Link>)}</div>}</>;
 }
 
 function Messages() {

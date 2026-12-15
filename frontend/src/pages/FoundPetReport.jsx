@@ -444,8 +444,14 @@ export default function FoundPetReport({ defaultTab = null, embedded = false }) 
           <div className="flex items-start gap-3 rounded-3xl bg-green-100 p-5 text-green-900">
             <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0" />
             <div>
-              <p className="font-extrabold">Found Pet Report Submitted ({result.found_pet_report?.report_code})</p>
-              <p className="text-sm">Saved separately from registered pet records and compared against active missing pets.</p>
+              <p className="font-extrabold">
+                Found Pet Report Submitted ({result.found_pet_report?.report_code || result.found_report?.report_code})
+              </p>
+              <p className="text-sm">
+                {result.fallback_core
+                  ? 'Saved in core Found Reports and checked against Lost Reports and registered pets via pgvector AI matching.'
+                  : 'Saved separately from registered pet records and compared against active missing pets.'}
+              </p>
             </div>
           </div>
 

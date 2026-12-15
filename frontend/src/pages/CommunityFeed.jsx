@@ -65,6 +65,11 @@ export default function CommunityFeed({ embedded = false }) {
         setPage(pageNum);
         setHasMore(res.has_more);
         setTotal(res.total);
+        if (res.fallback_core) {
+          setMigrationWarning(
+            'Showing live Missing Pet reports from the core database. Run backend/supabase/migrations/002_migrate_petnova_features.sql in your own Supabase SQL Editor to enable likes, comments, saves, and rich feed posts.'
+          );
+        }
       } catch (err) {
         if (isMigrationRequiredError(err)) {
           setMigrationWarning(MIGRATION_HINT);
@@ -247,6 +252,7 @@ function InstaPostCard({ post, user, profile, toast, onOpenDetail, onUpdate }) {
   const reunited = post.status === 'reunited';
 
   async function handleLike() {
+    if (post._fallback_core) return toast('Likes require Migration 002 on your Supabase project.', { type: 'error' });
     if (!user) return toast('Sign in to like posts.', { type: 'error' });
     if (post.liked_by_me) {
       const { error } = await supabase.from('post_likes').delete().match({ post_id: post.id, user_id: user.id });
@@ -259,6 +265,7 @@ function InstaPostCard({ post, user, profile, toast, onOpenDetail, onUpdate }) {
   }
 
   async function handleSave() {
+    if (post._fallback_core) return toast('Saving feed posts requires Migration 002 on your Supabase project.', { type: 'error' });
     if (!user) return toast('Sign in to save posts.', { type: 'error' });
     if (post.saved_by_me) {
       await supabase.from('saved_posts').delete().match({ post_id: post.id, user_id: user.id });
@@ -274,6 +281,7 @@ function InstaPostCard({ post, user, profile, toast, onOpenDetail, onUpdate }) {
   }
 
   async function toggleComments() {
+    if (post._fallback_core) return toast('Comments require Migration 002 on your Supabase project.', { type: 'error' });
     const next = !commentsOpen;
     setCommentsOpen(next);
     if (next && comments.length === 0) {
@@ -304,10 +312,14 @@ function InstaPostCard({ post, user, profile, toast, onOpenDetail, onUpdate }) {
   }
 
   async function handleShare() {
-    const url = `${window.location.origin}/feed?post=${post.id}`;
+    const url = post._fallback_core && post.lost_report_id
+      ? `${window.location.origin}/pets/lost/${post.lost_report_id}`
+      : `${window.location.origin}/feed?post=${post.id}`;
     const copied = await copyText(url);
-    await supabase.from('post_shares').insert({ post_id: post.id, user_id: user?.id || null, channel: 'clipboard' });
-    onUpdate({ shares_count: (post.shares_count || 0) + 1 });
+    if (!post._fallback_core) {
+      await supabase.from('post_shares').insert({ post_id: post.id, user_id: user?.id || null, channel: 'clipboard' });
+      onUpdate({ shares_count: (post.shares_count || 0) + 1 });
+    }
     toast(copied ? 'Post link copied!' : url, { type: 'success' });
   }
 
