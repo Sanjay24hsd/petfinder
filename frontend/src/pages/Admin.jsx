@@ -3,9 +3,11 @@ import { Link } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid } from 'recharts';
 import { supabase } from '../lib/supabase';
 import { Spinner, Empty } from '../components/Common';
+import SocialMediaManager from '../components/admin/SocialMediaManager';
+import { adminApproveAndPostStory } from '../lib/socialCampaignApi';
 import { fmtDate, fmtDay } from '../lib/util';
 
-const TABS = ['Overview', 'Reports', 'Users', 'Rescue orgs', 'Emergencies', 'Stories', 'AI matching', 'Moderation & Audits'];
+const TABS = ['Overview', 'Social Media Campaigns', 'Reports', 'Users', 'Rescue orgs', 'Emergencies', 'Stories', 'AI matching', 'Moderation & Audits'];
 const COLORS = ['#F97316', '#E8A317', '#3E2723', '#16A34A', '#2563EB'];
 
 export default function Admin() {
@@ -14,7 +16,7 @@ export default function Admin() {
     <div className="mx-auto max-w-6xl px-4 py-12">
       <h1 className="text-4xl font-extrabold">Admin Dashboard</h1>
       <div className="my-6 flex flex-wrap gap-2">{TABS.map((t) => <button key={t} onClick={() => setTab(t)} className={`rounded-full px-4 py-2 text-sm font-bold ${tab === t ? 'bg-nova text-white' : 'bg-white'}`}>{t}</button>)}</div>
-      {{ Overview: <Overview />, Reports: <Reports />, Users: <Users />, 'Rescue orgs': <Orgs />, Emergencies: <Emergencies />, Stories: <Stories />, 'AI matching': <AiMatching />, 'Moderation & Audits': <ModerationAndAudits /> }[tab]}
+      {{ Overview: <Overview />, 'Social Media Campaigns': <SocialMediaManager />, Reports: <Reports />, Users: <Users />, 'Rescue orgs': <Orgs />, Emergencies: <Emergencies />, Stories: <Stories />, 'AI matching': <AiMatching />, 'Moderation & Audits': <ModerationAndAudits /> }[tab]}
     </div>
   );
 }
@@ -96,9 +98,52 @@ function Emergencies() {
 
 function Stories() {
   const [rows, reload] = useQuery(() => supabase.from('reunion_stories').select('*').order('created_at', { ascending: false }));
+  const [busyId, setBusyId] = useState(null);
+  const [results, setResults] = useState({});
   const set = async (id, status) => { await supabase.from('reunion_stories').update({ status }).eq('id', id); reload(); };
-  return !rows ? <Spinner /> : rows.length === 0 ? <Empty>No stories submitted.</Empty> : <div className="space-y-3">{rows.map((s) => (
-    <div key={s.id} className="card !p-4"><p className="font-extrabold">{s.pet_name} <span className="badge bg-sand">{s.status}</span></p><p className="text-sm">{s.story}</p><div className="space-x-3 pt-1 text-sm font-bold"><button className="text-green-700" onClick={() => set(s.id, 'approved')}>Approve</button><button className="text-red-600" onClick={() => set(s.id, 'rejected')}>Reject</button></div></div>))}</div>;
+
+  async function approveAndPost(s) {
+    if (!confirm(`Approve ${s.pet_name || 'this'} reunion story and publish it to @petnovasprp?`)) return;
+    setBusyId(s.id);
+    setResults((r) => ({ ...r, [s.id]: null }));
+    try {
+      const out = await adminApproveAndPostStory(s.id);
+      setResults((r) => ({ ...r, [s.id]: out }));
+      reload();
+    } catch (e) {
+      setResults((r) => ({ ...r, [s.id]: { ok: false, error: e?.message || 'Could not publish.' } }));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return !rows ? <Spinner /> : rows.length === 0 ? <Empty>No stories submitted.</Empty> : <div className="space-y-3">{rows.map((s) => {
+    const out = results[s.id];
+    const postId = out?.post?.platform_post_id || s.instagram_post_id;
+    const postUrl = out?.post?.published_url || s.instagram_published_url;
+    return (
+      <div key={s.id} className="card space-y-2 !p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-extrabold">{s.pet_name} <span className="badge bg-sand">{s.status}</span></p>
+          {s.allow_social_promotion && <span className="badge bg-emerald-100 text-emerald-700">Instagram sharing consented</span>}
+          {s.feedback_rating ? <span className="badge bg-amber-100 text-amber-700">{s.feedback_rating}/5 feedback</span> : null}
+        </div>
+        <p className="text-sm">{s.story}</p>
+        {s.photo && <img src={s.photo} alt={s.pet_name || 'Reunited pet'} className="h-24 w-24 rounded-xl object-cover" />}
+        <div className="flex flex-wrap gap-3 pt-1 text-sm font-bold">
+          <button className="text-green-700" onClick={() => set(s.id, 'approved')}>Approve</button>
+          <button className="text-red-600" onClick={() => set(s.id, 'rejected')}>Reject</button>
+          {s.allow_social_promotion !== false && (
+            <button className="text-emerald-700" disabled={busyId === s.id} onClick={() => approveAndPost(s)}>
+              {busyId === s.id ? 'Preparing & posting…' : 'Approve & Post to @petnovasprp'}
+            </button>
+          )}
+          {postId && <a className="text-nova" target="_blank" rel="noreferrer" href={postUrl || 'https://www.instagram.com/petnovasprp'}>View Instagram post ({postId})</a>}
+        </div>
+        {out && <p className={`rounded-xl p-2 text-xs ${out.ok ? 'bg-green-100 text-green-800' : 'bg-amber-50 text-amber-900'}`}>{out.ok ? 'Published via the official Meta Instagram Graph API.' : (out.error || 'Queued for approval or manual posting.')}</p>}
+      </div>
+    );
+  })}</div>;
 }
 
 /** Calibrate the similarity cut-offs without redeploying. Raise them if matches are noisy, lower them if real matches are missed. */

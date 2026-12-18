@@ -7,6 +7,7 @@ import { Field, PhotoInput } from '../components/Common';
 import { MapPicker } from '../components/Map';
 import { SPECIES, uploadPhotos, getPosition, compressImage } from '../lib/util';
 import { analyzePhotos, assertPets, toVector } from '../lib/ai';
+import { isMigrationRequiredError } from '../lib/petnovaApi';
 
 const nowLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
@@ -25,6 +26,7 @@ export default function ReportPet() {
     pet_id: '', pet_name: '', species: 'Dog', breed: '', age: '', gender: '', color: '', marks: '', collar: '', microchip: '',
     when: nowLocal(), city: 'Bengaluru', locality: '', landmark: '', description: '', condition: 'Healthy', has_pet: 'true',
     contact_name: profile?.full_name || '', contact_phone: profile?.phone || '',
+    allow_social_promotion: true, share_contact_in_campaigns: false,
   });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const registered = pets.find((p) => p.id === f.pet_id);
@@ -74,9 +76,21 @@ export default function ReportPet() {
         lat: pos[0], lng: pos[1], photos, description: f.description || null, embedding,
       };
       const row = lost
-        ? { ...base, pet_id: f.pet_id || null, pet_name: f.pet_name || null, microchip: f.microchip || null, last_seen: new Date(f.when).toISOString() }
+        ? {
+            ...base,
+            pet_id: f.pet_id || null,
+            pet_name: f.pet_name || null,
+            microchip: f.microchip || null,
+            last_seen: new Date(f.when).toISOString(),
+            allow_social_promotion: Boolean(f.allow_social_promotion),
+            share_contact_in_campaigns: Boolean(f.share_contact_in_campaigns),
+          }
         : { ...base, condition: f.condition, has_pet: f.has_pet === 'true', found_at: new Date(f.when).toISOString() };
       let { data, error } = await supabase.from(lost ? 'lost_reports' : 'found_reports').insert(row).select().single();
+      if (error && lost && isMigrationRequiredError(error)) {
+        const { allow_social_promotion: _a, share_contact_in_campaigns: _b, ...coreRow } = row;
+        ({ data, error } = await supabase.from('lost_reports').insert(coreRow).select().single());
+      }
       if (error && /_owner_id_fkey|foreign key/i.test(String(error.message || error.details || ''))) {
         const { error: healErr } = await supabase.rpc('ensure_profile');
         if (!healErr) {
@@ -144,6 +158,18 @@ export default function ReportPet() {
           <Field label="Name"><input className="input" required value={f.contact_name} onChange={set('contact_name')} /></Field>
           <Field label="Phone"><input className="input" required type="tel" inputMode="tel" value={f.contact_phone} onChange={set('contact_phone')} /></Field>
         </div>
+        {lost && (
+          <div className="space-y-2 rounded-2xl bg-cream p-3 text-xs font-bold">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={f.allow_social_promotion} onChange={(e) => setF({ ...f, allow_social_promotion: e.target.checked })} />
+              Allow PetFinder admins to generate AI rescue posters &amp; verified social media alerts for this lost pet
+            </label>
+            <label className="flex items-center gap-2 text-cocoa-soft">
+              <input type="checkbox" checked={f.share_contact_in_campaigns} onChange={(e) => setF({ ...f, share_contact_in_campaigns: e.target.checked })} />
+              Explicitly allow showing my phone number on approved rescue posters/campaigns (otherwise sightings go through private in-app messages)
+            </label>
+          </div>
+        )}
       </div>
 
       {err && <p className="rounded-2xl bg-red-100 p-3 text-sm text-red-700">{err}</p>}

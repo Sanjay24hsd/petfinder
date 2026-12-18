@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, Crosshair, Eye, PartyPopper, QrCode, Spark
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth';
 import { Empty, Field, PhotoInput, Spinner } from '../Common';
+import OneClickInstagram from '../OneClickInstagram';
 import { MapPicker } from '../Map';
 import { analyzePhotos, assertPets, generateMissingPostAI } from '../../lib/ai';
 import {
@@ -29,6 +30,8 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
     description: '',
     contact_preference: 'in_app_message',
     additional_info: '',
+    allow_social_promotion: true,
+    share_contact_in_campaigns: false,
   });
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -129,6 +132,8 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
         qrCode: preview.qrCode,
         contactName: profile?.full_name,
         contactPhone: profile?.phone,
+        allowSocialPromotion: f.allow_social_promotion,
+        shareContactInCampaigns: f.share_contact_in_campaigns,
       });
       setPublishedInfo(res);
       setPreview(null);
@@ -175,6 +180,11 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
                 <Link to={`/pets/lost/${publishedInfo.lost_report.id}`} className="font-bold underline">View Map &amp; Sightings →</Link>
               )}
             </div>
+            {publishedInfo.lost_report?.id && (
+              <div className="pt-3">
+                <OneClickInstagram report={publishedInfo.lost_report} />
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -223,6 +233,17 @@ export function ReportMissingSection({ pets, preselectedPetId, onPublished }) {
             <Field label="Additional information">
               <input className="input" value={f.additional_info} onChange={(e) => setF({ ...f, additional_info: e.target.value })} placeholder="Medical urgency, reward notice…" />
             </Field>
+          </div>
+
+          <div className="space-y-2 rounded-2xl bg-cream p-3 text-xs font-bold">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={f.allow_social_promotion} onChange={(e) => setF({ ...f, allow_social_promotion: e.target.checked })} />
+              Allow PetFinder admins to generate AI rescue posters &amp; verified social media alerts
+            </label>
+            <label className="flex items-center gap-2 text-cocoa-soft">
+              <input type="checkbox" checked={f.share_contact_in_campaigns} onChange={(e) => setF({ ...f, share_contact_in_campaigns: e.target.checked })} />
+              Explicitly allow showing my phone number on approved rescue posters (otherwise sightings arrive privately in-app)
+            </label>
           </div>
 
           <div className="space-y-3 rounded-2xl bg-cream p-4">
@@ -347,6 +368,21 @@ export function MyMissingPostsSection({ posts, reload, onReportNew }) {
                     </button>
                   )}
                 </div>
+                {p.lost_report_id && p.status !== 'reunited' && (
+                  <div className="mt-3">
+                    <OneClickInstagram
+                      compact
+                      report={{
+                        id: p.lost_report_id,
+                        report_code: p.report_code,
+                        pet_name: p.pet_name || p.title,
+                        species: p.species,
+                        photos: p.photos,
+                        allow_social_promotion: p.allow_social_promotion,
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           ))}

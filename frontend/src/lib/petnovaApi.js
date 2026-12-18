@@ -242,34 +242,40 @@ export async function confirmAndPublishMissingPost({
   qrCode,
   contactName,
   contactPhone,
+  allowSocialPromotion = true,
+  shareContactInCampaigns = false,
 }) {
   // 1. Insert public lost_report so existing maps, sightings, posters, and pgvector matching work seamlessly
   const embedding = pet.embedding || null;
-  const { data: lostRow, error: lostErr } = await supabase
+  const baseLost = {
+    owner_id: ownerId,
+    pet_id: pet.id,
+    pet_name: pet.name,
+    species: pet.species,
+    breed: pet.breed || null,
+    age: pet.age || null,
+    gender: pet.gender || null,
+    color: pet.color || null,
+    marks: pet.marks || null,
+    microchip: pet.microchip || null,
+    last_seen: draft.last_seen_at,
+    city: draft.city || 'Bengaluru',
+    locality: draft.last_seen_location,
+    lat: draft.lat ?? null,
+    lng: draft.lng ?? null,
+    photos: photoUrls,
+    description: caption,
+    embedding,
+    status: 'approved',
+  };
+  let { data: lostRow, error: lostErr } = await supabase
     .from('lost_reports')
-    .insert({
-      owner_id: ownerId,
-      pet_id: pet.id,
-      pet_name: pet.name,
-      species: pet.species,
-      breed: pet.breed || null,
-      age: pet.age || null,
-      gender: pet.gender || null,
-      color: pet.color || null,
-      marks: pet.marks || null,
-      microchip: pet.microchip || null,
-      last_seen: draft.last_seen_at,
-      city: draft.city || 'Bengaluru',
-      locality: draft.last_seen_location,
-      lat: draft.lat ?? null,
-      lng: draft.lng ?? null,
-      photos: photoUrls,
-      description: caption,
-      embedding,
-      status: 'approved',
-    })
+    .insert({ ...baseLost, allow_social_promotion: Boolean(allowSocialPromotion), share_contact_in_campaigns: Boolean(shareContactInCampaigns) })
     .select()
     .single();
+  if (lostErr && isMigrationRequiredError(lostErr)) {
+    ({ data: lostRow, error: lostErr } = await supabase.from('lost_reports').insert(baseLost).select().single());
+  }
   if (lostErr) throw lostErr;
 
   if (contactName || contactPhone) {

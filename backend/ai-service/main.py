@@ -408,3 +408,300 @@ async def gemini_compare_pets(
     if not res or "_error" in res:
         return {"gemini_configured": True, "match_confidence": None, "reasoning": res.get("_error") if res else "Failed", "requires_manual_review": True}
     return {"gemini_configured": True, "requires_manual_review": True, **res}
+
+
+def _success_story_campaign(safe: dict) -> dict:
+    """Grounded success-story copy. The user's feedback is quoted verbatim, never rewritten or invented."""
+    pet_name = str(safe.get("pet_name") or "Reunited Pet")
+    species = str(safe.get("species") or "Pet")
+    city = str(safe.get("city") or "our community")
+    city_slug = "".join(ch for ch in city if ch.isalnum()) or "Community"
+    url = str(safe.get("tracking_url") or safe.get("website_url") or "")
+    cta = str(safe.get("cta") or "Reuniting Pets with Families – Join PetFinder")
+    excerpt = str(safe.get("story") or "").strip()
+    rating = safe.get("feedback_rating")
+    rating_line = f"Community feedback: {rating}/5." if rating else ""
+
+    hashtags_list = [
+        "#PetReunited", "#SuccessStory", "#PetNova", "#PetFinder",
+        f"#{city_slug}Pets", f"#{''.join(c for c in species if c.isalnum())}Lovers",
+    ]
+    hashtags = " ".join(dict.fromkeys(hashtags_list))
+    headline = f"HAPPY REUNION · {pet_name.upper()} IS HOME"
+
+    def story_caption() -> str:
+        return "\n\n".join(filter(None, [
+            f"REUNITED / SUCCESS STORY: {pet_name} is home! 🎉",
+            f"{pet_name} · {species} · {city}",
+            f"“{excerpt}”" if excerpt else None,
+            rating_line or None,
+            "Thank you to every neighbour, rescuer and community member who shared, searched and never gave up.",
+            f"{cta}: {url}" if url else cta,
+            hashtags,
+        ]))
+
+    if not GEMINI_API_KEY:
+        base = {
+            "gemini_configured": False,
+            "ai_provider": "verified_local_template",
+            "warning": "GEMINI_API_KEY not configured; generated verified success-story copy strictly from the approved story.",
+            "campaign_type": "success_story",
+            "story_excerpt": excerpt,
+        }
+    else:
+        base = {
+            "gemini_configured": True,
+            "ai_provider": f"gemini:{GEMINI_MODEL}",
+            "warning": None,
+            "campaign_type": "success_story",
+            "story_excerpt": excerpt,
+        }
+
+    return {
+        **base,
+        "instagram_caption": story_caption(),
+        "facebook_caption": story_caption(),
+        "x_caption": f"REUNITED! {pet_name} ({species}) is home in {city}. {cta} {url} #PetReunited #SuccessStory #PetNova"[:275],
+        "telegram_message": f"🎉 REUNITED: {pet_name} is home!\n{excerpt}\n{cta}: {url}\n{hashtags}",
+        "whatsapp_message": f"🎉 *REUNITED: {pet_name} is home!*\n{excerpt}\n{cta}: {url}",
+        "promotional_message": f"{pet_name}'s reunion happened with help from the {city} community. {cta}.",
+        "location_awareness_message": f"Every share in {city} helps another lost pet find its way home.",
+        "app_promo_message": f"{cta} · Follow @petnovasprp for more reunions.",
+        "hashtags": hashtags,
+        "ai_intelligence": {
+            "poster_headline": headline,
+            "poster_theme": "success_story",
+            "suggested_hashtags": hashtags_list,
+            "recommended_posting_times": ["09:00 AM local (good-news morning feed)", "06:30 PM local (peak community engagement)"],
+            "suggested_communities": [f"{city} Pet Lovers & Reunion Stories", f"{city} Lost & Found Pets Community", "PetNova Community Feed"],
+            "outreach_message": f"Great news: {pet_name} is home in {city}. Thank you for helping share this verified reunion story. {url}",
+        },
+    }
+
+
+@app.post("/ai/generate-social-campaign")
+async def generate_social_campaign(
+    payload: str = Form(...),
+    files: list[UploadFile] = File(default=[]),
+    mode: str = Form(default="lost_alert"),
+    authorization: str | None = Header(default=None),
+):
+    """Generate multi-platform rescue OR reunion campaign copy from ONLY verified database records."""
+    await require_verified_user(authorization)
+    try:
+        report = json.loads(payload)
+    except Exception:
+        raise HTTPException(400, "Invalid JSON payload")
+
+    allowed_keys = (
+        "report_code", "pet_name", "species", "breed", "color", "age", "gender",
+        "marks", "locality", "city", "last_seen", "description", "tracking_url",
+        "app_name", "website_url", "android_app_url", "ios_app_url",
+        "consented_contact", "rescue_orgs", "cta", "story", "feedback_rating",
+        "reunited_on", "photo", "allow_social_promotion",
+    )
+    safe = {k: report.get(k) for k in allowed_keys if report.get(k) not in (None, "")}
+
+    campaign_mode = str(report.get("mode") or mode or "lost_alert").lower()
+    if campaign_mode in ("success_story", "success", "reunion", "feedback"):
+        base = _success_story_campaign(safe)
+        if not GEMINI_API_KEY:
+            return base
+        # Gemini may polish layout only; it is forbidden to alter the verified feedback text.
+        parts = [{
+            "text": (
+                "You are writing a warm Instagram success-story caption for PetNova/PetFinder. "
+                "STRICT GROUNDING: use ONLY the verified JSON. Quote the 'story' field EXACTLY as given (verbatim, no paraphrase, no extra quotes, dates, places, rewards or phone numbers). "
+                "Return JSON with keys: instagram_caption, facebook_caption, x_caption (<=270 chars), telegram_message, whatsapp_message, "
+                "promotional_message, location_awareness_message, app_promo_message, hashtags (string), "
+                "ai_intelligence (poster_headline, suggested_hashtags[], recommended_posting_times[], suggested_communities[], outreach_message).\n"
+                f"Verified input JSON: {json.dumps(safe)}"
+            )
+        }]
+        res = await _call_gemini_json(parts)
+        if not res or "_error" in res:
+            return {**base, "warning": (res.get("_error") if res else "Gemini request failed") + "; used verified local template.", "ai_provider": "verified_local_template"}
+        caption = str(res.get("instagram_caption") or "")
+        excerpt = str(safe.get("story") or "").strip()
+        if excerpt and excerpt not in caption:
+            res["instagram_caption"] = caption + ("\n\n" if caption else "") + f"“{excerpt}”"
+        return {**base, **res, "ai_provider": f"gemini:{GEMINI_MODEL}", "warning": None, "campaign_type": "success_story", "story_excerpt": excerpt}
+
+    pet_name = str(safe.get("pet_name") or f"Missing {safe.get('species') or 'Pet'}")
+    species = str(safe.get("species") or "Pet")
+    breed = str(safe.get("breed") or "")
+    color = str(safe.get("color") or "")
+    loc = ", ".join(filter(None, [safe.get("locality"), safe.get("city")])) or "your area"
+    city_slug = "".join(ch for ch in str(safe.get("city") or "Local") if ch.isalnum())
+    species_slug = "".join(ch for ch in species if ch.isalnum())
+    url = str(safe.get("tracking_url") or safe.get("website_url") or "")
+    cta = str(safe.get("cta") or "Help Find This Missing Pet – Report a Sighting on PetFinder")
+    contact_line = f"Verified contact: {safe['consented_contact']}" if safe.get("consented_contact") else "Report sightings privately through PetFinder (phone kept private)."
+
+    def local_campaign(reason: str | None):
+        hashtags_list = [f"#Missing{species_slug}", f"#Find{''.join(c for c in pet_name if c.isalnum()) or 'Pet'}", f"#{city_slug}Pets", f"#{city_slug}AnimalRescue", "#LostPetAlert", "#PetFinder", "#PetNova"]
+        hashtags = " ".join(dict.fromkeys(hashtags_list))
+        details_line = " · ".join(filter(None, [species, breed, color, safe.get("age"), safe.get("gender")]))
+        return {
+            "gemini_configured": bool(GEMINI_API_KEY),
+            "ai_provider": "verified_template",
+            "warning": reason,
+            "instagram_caption": f"MISSING {species.upper()}: {pet_name}\n\n{details_line}\nLast seen: {loc}\n{safe.get('description') or ''}\n\n{contact_line}\n{cta}: {url}\n\n{hashtags}".strip(),
+            "facebook_caption": f"URGENT MISSING PET ALERT – {pet_name} ({details_line})\nLast seen near {loc} ({safe.get('last_seen') or 'recent'}).\n{safe.get('description') or ''}\n\n{contact_line}\n{cta}: {url}\n\n{hashtags}".strip(),
+            "x_caption": f"MISSING {species}: {pet_name} near {loc}. {cta} {url} #Missing{species_slug} #{city_slug}Pets"[:278],
+            "telegram_message": f"🐾 MISSING {species.upper()}: {pet_name}\n📍 {loc}\n🔎 {details_line}\n{cta}: {url}\n{hashtags}",
+            "whatsapp_message": f"🐾 *MISSING {species.upper()}: {pet_name}*\nDetails: {details_line}\nLast seen: {loc}\n{safe.get('description') or ''}\n{cta}: {url}",
+            "promotional_message": f"Help reunite {pet_name} in {loc}. Every share helps bring lost pets home faster on {safe.get('app_name') or 'PetFinder'}.",
+            "location_awareness_message": f"Neighbors around {loc}: please check yards, garages, parked cars, and CCTV around the time {pet_name} went missing.",
+            "app_promo_message": f"{cta} · Track sightings, scan QR collar tags, and get AI match alerts on {safe.get('app_name') or 'PetFinder'}.",
+            "hashtags": hashtags,
+            "ai_intelligence": {
+                "suggested_hashtags": hashtags_list,
+                "recommended_posting_times": ["08:30 AM local (morning commute)", "01:00 PM local (midday check)", "07:30 PM local (peak community browsing)"],
+                "outreach_message": f"Hello Rescue Team, could you help share verified Missing Pet Alert {safe.get('report_code') or ''} for {pet_name} ({details_line}) last seen near {loc}? Link: {url}",
+                "suggested_communities": [f"{safe.get('city') or 'Local'} Pet Lovers & Lost/Found Volunteers", f"{loc} Neighbourhood Watch", "Verified local animal welfare NGOs"],
+                "poster_headline": f"MISSING {species.upper()}: {pet_name}",
+            },
+        }
+
+    if not GEMINI_API_KEY:
+        return local_campaign("GEMINI_API_KEY not configured; generated verified structured campaign copy.")
+
+    parts = [{
+        "text": (
+            "You are generating a verified missing-pet rescue social media campaign for PetFinder/PetNova.\n"
+            "STRICT GROUNDING RULE: NEVER invent pet traits, breed, location, phone numbers, rewards, or sightings not present in the input JSON.\n"
+            "Keep the missing pet as the clear hero and include a concise, respectful PetFinder CTA.\n"
+            "Return valid JSON with exact keys: instagram_caption, facebook_caption, x_caption (<=270 chars), telegram_message, whatsapp_message, "
+            "promotional_message, location_awareness_message, app_promo_message, hashtags (string), and ai_intelligence "
+            "(object with suggested_hashtags[], recommended_posting_times[], outreach_message, suggested_communities[], poster_headline).\n"
+            f"Verified input JSON: {json.dumps(safe)}"
+        )
+    }]
+    for f in files[:2]:
+        raw = await f.read()
+        if raw:
+            parts.append({"inlineData": {"mimeType": f.content_type or "image/jpeg", "data": base64.b64encode(raw).decode()}})
+
+    res = await _call_gemini_json(parts)
+    if not res or "_error" in res:
+        return local_campaign(res.get("_error", "Gemini request failed") if res else "Gemini unavailable")
+    return {"gemini_configured": True, "ai_provider": f"gemini:{GEMINI_MODEL}", "warning": None, **res}
+
+
+def _render_success_story_poster(meta: dict, pet_img: Image.Image, w: int, h: int, size: str) -> dict:
+    """Emerald/gold celebration poster around the ACTUAL verified reunion photograph."""
+    from PIL import ImageDraw
+    canvas = Image.new("RGB", (w, h), (236, 253, 245))
+    draw = ImageDraw.Draw(canvas)
+    banner_h = max(110, int(h * 0.14))
+    draw.rectangle([0, 0, w, banner_h], fill=(5, 150, 105))
+    draw.text((40, int(banner_h * 0.20)), "HAPPY REUNION · SUCCESS STORY", fill=(253, 230, 138))
+    draw.text((40, int(banner_h * 0.52)), f"{meta.get('pet_name') or 'Reunited Pet'} · {meta.get('city') or ''}"[:60], fill=(255, 255, 255))
+
+    footer_h = max(150, int(h * 0.28))
+    photo_box_h = h - banner_h - footer_h - 40
+    photo_box_w = w - 80
+    fit = ImageOps.contain(pet_img, (photo_box_w, photo_box_h))
+    canvas.paste(fit, ((w - fit.width) // 2, banner_h + 20 + (photo_box_h - fit.height) // 2))
+
+    fy = h - footer_h
+    draw.rectangle([0, fy, w, h], fill=(6, 78, 59))
+    excerpt = str(meta.get("story") or "").strip()
+    draw.text((40, fy + 20), "VERIFIED COMMUNITY FEEDBACK", fill=(253, 230, 138))
+    words, line, lines = excerpt.split(), "", []
+    for word in words:
+        test = f"{line} {word}".strip()
+        if len(test) > 78 and line:
+            lines.append(line)
+            line = word
+            if len(lines) >= 3:
+                break
+        else:
+            line = test
+    if line and len(lines) < 3:
+        lines.append(line)
+    for i, ln in enumerate(lines):
+        draw.text((40, fy + 50 + i * 24), f"“{ln}”" if i == 0 else ln, fill=(236, 253, 245))
+    draw.text((40, h - 34), str(meta.get("cta") or "Reuniting Pets with Families – Join PetFinder")[:80], fill=(253, 230, 138))
+
+    buf = io.BytesIO()
+    canvas.save(buf, format="PNG", optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    return {
+        "provider": "pil_verified_success_story_composite",
+        "size": size,
+        "width": w,
+        "height": h,
+        "data_url": f"data:image/png;base64,{b64}",
+    }
+
+
+@app.post("/ai/generate-poster")
+async def generate_poster_image(
+    payload: str = Form(...),
+    file: UploadFile = File(...),
+    size: str = Form(default="instagram_square"),
+    theme: str = Form(default="lost_alert"),
+    authorization: str | None = Header(default=None),
+):
+    """Render an attractive branded poster (lost alert OR celebration) around the ACTUAL uploaded pet photograph."""
+    await require_verified_user(authorization)
+    try:
+        meta = json.loads(payload)
+    except Exception:
+        raise HTTPException(400, "Invalid JSON payload")
+
+    dims = {
+        "instagram_square": (1080, 1080),
+        "story_vertical": (1080, 1920),
+        "facebook_landscape": (1200, 630),
+        "x_card": (1200, 675),
+    }.get(size, (1080, 1080))
+
+    raw = await file.read()
+    pet_img = _open(raw)
+    story_mode = theme in ("success_story", "success", "reunion", "feedback") or meta.get("campaign_type") == "success_story"
+    if story_mode:
+        return _render_success_story_poster(meta, pet_img, dims[0], dims[1], size)
+
+    from PIL import ImageDraw
+    w, h = dims
+    canvas = Image.new("RGB", (w, h), (255, 248, 236))  # PetNova cream
+    draw = ImageDraw.Draw(canvas)
+
+    # Top alert header
+    banner_h = max(110, int(h * 0.14))
+    draw.rectangle([0, 0, w, banner_h], fill=(220, 38, 38))
+    title = f"MISSING {str(meta.get('species') or 'PET').upper()}: {meta.get('pet_name') or ''}".strip()
+    draw.text((40, int(banner_h * 0.30)), title[:46], fill=(255, 255, 255))
+
+    # Actual pet photograph centered inside safe region (never fabricated)
+    footer_h = max(150, int(h * 0.22))
+    photo_box_h = h - banner_h - footer_h - 40
+    photo_box_w = w - 80
+    fit = ImageOps.contain(pet_img, (photo_box_w, photo_box_h))
+    px = (w - fit.width) // 2
+    py = banner_h + 20 + (photo_box_h - fit.height) // 2
+    canvas.paste(fit, (px, py))
+
+    # Bottom verified info + PetFinder CTA band
+    fy = h - footer_h
+    draw.rectangle([0, fy, w, h], fill=(62, 39, 35))
+    details = " · ".join(filter(None, [meta.get("species"), meta.get("breed"), meta.get("color")]))
+    loc = ", ".join(filter(None, [meta.get("locality"), meta.get("city")]))
+    draw.text((40, fy + 24), f"{details} | Last seen: {loc}"[:90], fill=(255, 248, 236))
+    draw.text((40, fy + 64), str(meta.get("cta") or "Help Find This Missing Pet – Report a Sighting on PetFinder")[:90], fill=(249, 115, 22))
+    if meta.get("tracking_url"):
+        draw.text((40, fy + 102), str(meta["tracking_url"])[:90], fill=(232, 163, 23))
+
+    buf = io.BytesIO()
+    canvas.save(buf, format="PNG", optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    return {
+        "provider": "pil_verified_composite",
+        "size": size,
+        "width": w,
+        "height": h,
+        "data_url": f"data:image/png;base64,{b64}",
+    }

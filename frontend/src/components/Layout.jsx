@@ -80,6 +80,14 @@ export function Footer() {
           <p className="font-display text-2xl font-extrabold">PetNova</p>
           <p className="mt-2 text-cream/70">Every Paw Deserves to Find Its Way Home.</p>
           <p className="mt-4 text-sm text-cream/50">Built in Bengaluru for pet families across India.</p>
+          <a
+            href="https://www.instagram.com/petnovasprp"
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3 inline-block text-sm font-bold text-nova-gold hover:underline"
+          >
+            Instagram: @petnovasprp →
+          </a>
         </div>
         <div className="space-y-2 text-sm">
           <p className="font-bold text-nova-gold">Platform</p>

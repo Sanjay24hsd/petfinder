@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../components/Toast';
 import { StatusBadge, ShareButton, Spinner, Empty } from '../components/Common';
+import OneClickInstagram from '../components/OneClickInstagram';
 import { PetMap } from '../components/Map';
 import { copyText, esc, fmtDate, placeholderImg, reportUrl } from '../lib/util';
 
@@ -103,6 +104,7 @@ export default function PetDetails() {
             {mine && r.status === 'approved' && <button onClick={markReunited} className="btn-primary"><PartyPopper className="h-4 w-4" />Mark as reunited</button>}
             {mine && r.status === 'reunited' && lost && <Link to={`/stories?new=${id}`} className="btn-primary">Share your story</Link>}
           </div>
+          {mine && lost && r.status === 'approved' && <OneClickInstagram report={r} />}
         </div>
       </div>
 
